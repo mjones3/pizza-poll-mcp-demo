@@ -1,0 +1,50 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Poll {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  options     Json
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  votes    Vote[]
+  sessions Session[]
+
+  @@map("polls")
+}
+
+model Vote {
+  id        String   @id @default(cuid())
+  pollId    String
+  sessionId String
+  optionId  String
+  votedAt   DateTime @default(now())
+
+  poll Poll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, sessionId])
+  @@map("votes")
+}
+
+model Session {
+  id          String   @id
+  pollId      String
+  connectedAt DateTime @default(now())
+  lastSeen    DateTime @default(now())
+
+  poll Poll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
