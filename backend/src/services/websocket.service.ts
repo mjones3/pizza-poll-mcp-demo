@@ -323,6 +323,8 @@ export class WebSocketService {
           poll,
           previousVote: voteResult.previousVote,
           wasChanged: voteResult.wasChanged,
+          conflictType: voteResult.conflictType,
+          sessionConflict: voteResult.sessionConflict,
         };
       });
 
@@ -343,7 +345,7 @@ export class WebSocketService {
             : 0,
       }));
 
-      // Prepare vote broadcast data with conflict resolution info
+      // Prepare vote broadcast data with enhanced conflict resolution info
       const voteBroadcastData = {
         pollId,
         optionId,
@@ -351,21 +353,24 @@ export class WebSocketService {
         totalVotes,
         options: updatedOptions,
         timestamp: new Date().toISOString(),
-        conflictResolution: result.wasChanged
-          ? {
-              previousVote: result.previousVote
-                ? {
-                    optionId: result.previousVote.optionId,
-                    votedAt: result.previousVote.votedAt.toISOString(),
-                  }
-                : null,
-              newVote: {
-                optionId: result.vote.optionId,
-                votedAt: result.vote.votedAt.toISOString(),
-              },
-              resolved: true,
-            }
-          : undefined,
+        conflictResolution:
+          result.wasChanged || result.sessionConflict
+            ? {
+                previousVote: result.previousVote
+                  ? {
+                      optionId: result.previousVote.optionId,
+                      votedAt: result.previousVote.votedAt.toISOString(),
+                    }
+                  : null,
+                newVote: {
+                  optionId: result.vote.optionId,
+                  votedAt: result.vote.votedAt.toISOString(),
+                },
+                conflictType: result.conflictType,
+                sessionConflict: result.sessionConflict,
+                resolved: true,
+              }
+            : undefined,
       };
 
       // Broadcast vote update to all clients in the poll room
@@ -540,16 +545,31 @@ export class WebSocketService {
         socketId,
       };
 
-      // Store in both Redis (for fast access) and database (for persistence)
-      await Promise.all([
+      // Use enhanced session creation with conflict detection
+      const [redisResult, dbResult] = await Promise.allSettled([
         redisService.storeSession(sessionData, 3600), // 1 hour TTL
-        databaseService.createSession({
+        databaseService.createSessionWithConflictDetection({
           id: sessionId,
           pollId,
           connectedAt: now,
           lastSeen: now,
         }),
       ]);
+
+      // Log any conflicts detected
+      if (dbResult.status === "fulfilled" && dbResult.value.wasConflict) {
+        console.log(
+          `⚠️ Session conflict resolved during creation: session ${sessionId} moved from poll ${dbResult.value.previousPollId} to ${pollId}`
+        );
+      }
+
+      // Log Redis errors but don't fail
+      if (redisResult.status === "rejected") {
+        console.warn(
+          `⚠️ Redis session storage failed for ${sessionId}:`,
+          redisResult.reason
+        );
+      }
 
       console.log(`✅ Session ${sessionId} created and stored`);
     } catch (error) {
@@ -656,18 +676,56 @@ export class WebSocketService {
     sessionId: string,
     newOptionId: string,
     tx: any
-  ): Promise<{ previousVote: any | null; newVote: any; wasChanged: boolean }> {
-    // Check for existing vote
-    const existingVote = await tx.vote.findUnique({
-      where: {
-        pollId_sessionId: {
-          pollId: pollId,
-          sessionId: sessionId,
+  ): Promise<{
+    previousVote: any | null;
+    newVote: any;
+    wasChanged: boolean;
+    conflictType?: string;
+    sessionConflict?: boolean;
+  }> {
+    // Check for existing vote and session
+    const [existingVote, existingSession] = await Promise.all([
+      tx.vote.findUnique({
+        where: {
+          pollId_sessionId: {
+            pollId: pollId,
+            sessionId: sessionId,
+          },
         },
-      },
-    });
+      }),
+      tx.session.findUnique({
+        where: { id: sessionId },
+      }),
+    ]);
 
-    const wasChanged = existingVote && existingVote.optionId !== newOptionId;
+    const wasVoteChanged =
+      existingVote && existingVote.optionId !== newOptionId;
+    const sessionConflict =
+      existingSession && existingSession.pollId !== pollId;
+
+    // Determine conflict type
+    let conflictType;
+    if (sessionConflict && wasVoteChanged) {
+      conflictType = "session_and_vote_conflict";
+    } else if (sessionConflict) {
+      conflictType = "session_conflict";
+    } else if (wasVoteChanged) {
+      conflictType = "vote_change";
+    }
+
+    // Update session to current poll if there's a conflict
+    if (sessionConflict) {
+      await tx.session.update({
+        where: { id: sessionId },
+        data: {
+          pollId: pollId,
+          lastSeen: new Date(),
+        },
+      });
+      console.log(
+        `🔄 Session conflict resolved: moved session ${sessionId} from poll ${existingSession.pollId} to ${pollId}`
+      );
+    }
 
     // Cast vote with upsert for atomic conflict resolution
     const newVote = await tx.vote.upsert({
@@ -688,10 +746,18 @@ export class WebSocketService {
       },
     });
 
+    if (conflictType) {
+      console.log(
+        `⚠️ Vote conflict resolved: ${conflictType} for session ${sessionId}`
+      );
+    }
+
     return {
       previousVote: existingVote,
       newVote,
-      wasChanged: wasChanged || false,
+      wasChanged: wasVoteChanged || false,
+      conflictType,
+      sessionConflict: sessionConflict || false,
     };
   }
 
@@ -724,7 +790,10 @@ export class WebSocketService {
       }
 
       // Calculate updated options with vote counts and percentages
-      const pollOptions = poll.options as any[];
+      const pollOptions =
+        typeof poll.options === "string"
+          ? JSON.parse(poll.options)
+          : poll.options;
       const updatedOptions = pollOptions.map((option: any) => ({
         ...option,
         votes: voteCounts[option.id] || 0,

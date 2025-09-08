@@ -18,6 +18,9 @@
     "db:migrate:deploy": "tsx src/scripts/migrate.ts deploy",
     "db:seed": "tsx src/scripts/seed.ts",
     "db:seed:prod": "tsx src/scripts/seed-prod.ts",
+    "db:seed:pizza": "tsx src/scripts/seed-pizza-poll.ts",
+    "db:seed:pizza:prod": "tsx src/scripts/seed-pizza-poll-prod.ts",
+    "db:verify:pizza": "tsx src/scripts/verify-pizza-poll.ts",
     "db:init": "tsx src/scripts/init-db.ts"
   },
   "keywords": [

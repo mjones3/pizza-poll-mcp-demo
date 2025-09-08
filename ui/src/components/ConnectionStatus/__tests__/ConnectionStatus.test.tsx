@@ -1,385 +1,201 @@
-import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
 import { ConnectionStatus } from "../ConnectionStatus";
-import { useConnectionStatus } from "../../../hooks/useConnectionStatus";
+import type { ConnectionState } from "../../../services/websocketService";
 
-// Mock the useConnectionStatus hook
-vi.mock("../../../hooks/useConnectionStatus");
-
-const mockUseConnectionStatus = vi.mocked(useConnectionStatus);
-
-describe("ConnectionStatus Component", () => {
-  const defaultMockReturn = {
-    isConnected: true,
-    isReconnecting: false,
-    isOnline: true,
+describe("ConnectionStatus", () => {
+  const defaultProps = {
+    connectionState: "connected" as ConnectionState,
     participantCount: 5,
     lastSync: new Date("2024-01-01T12:00:00Z"),
     reconnectAttempts: 0,
-    maxReconnectAttempts: 5,
-    connectionQuality: "good" as const,
-    statusMessage: "Connected (5 participants)",
-    canPerformRealtimeActions: true,
-    nextReconnectDelay: "now",
-    manualReconnect: vi.fn(),
-    disconnect: vi.fn(),
+    error: null,
   };
 
-  beforeEach(() => {
-    mockUseConnectionStatus.mockReturnValue(defaultMockReturn);
+  it("should render connected state", () => {
+    render(<ConnectionStatus {...defaultProps} />);
+
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("Real-time updates active")).toBeInTheDocument();
+    expect(screen.getByText("🟢")).toBeInTheDocument();
+    expect(
+      screen.getByText((_content, element) => {
+        return element?.textContent === "👥 5";
+      })
+    ).toBeInTheDocument();
+    expect(screen.getByText("participants")).toBeInTheDocument();
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
+  it("should render connecting state", () => {
+    render(<ConnectionStatus {...defaultProps} connectionState="connecting" />);
+
+    expect(screen.getByText("Connecting...")).toBeInTheDocument();
+    expect(screen.getByText("Establishing connection...")).toBeInTheDocument();
+    expect(screen.getByText("🟡")).toBeInTheDocument();
   });
 
-  describe("Connected State", () => {
-    it("should display connected status with green indicator", () => {
-      render(<ConnectionStatus />);
+  it("should render reconnecting state with attempts", () => {
+    render(
+      <ConnectionStatus
+        {...defaultProps}
+        connectionState="reconnecting"
+        reconnectAttempts={3}
+      />
+    );
 
-      expect(
-        screen.getByText("Connected (5 participants)")
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText("Connected and ready for real-time updates.")
-      ).toBeInTheDocument();
-      expect(screen.getByText("5 participants")).toBeInTheDocument();
-    });
-
-    it("should show disconnect button when connected", () => {
-      render(<ConnectionStatus />);
-
-      const disconnectButton = screen.getByRole("button", {
-        name: /disconnect from server/i,
-      });
-      expect(disconnectButton).toBeInTheDocument();
-      expect(disconnectButton).toHaveTextContent("Disconnect");
-    });
-
-    it("should call disconnect when disconnect button is clicked", () => {
-      const mockDisconnect = vi.fn();
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        disconnect: mockDisconnect,
-      });
-
-      render(<ConnectionStatus />);
-
-      const disconnectButton = screen.getByRole("button", {
-        name: /disconnect from server/i,
-      });
-      fireEvent.click(disconnectButton);
-
-      expect(mockDisconnect).toHaveBeenCalledOnce();
-    });
-
-    it("should show last sync time when showLastSync is true", () => {
-      render(<ConnectionStatus showLastSync={true} />);
-
-      expect(screen.getByText(/Last sync:/)).toBeInTheDocument();
-    });
+    expect(screen.getByText("Reconnecting... (3/5)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Attempting to restore connection")
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("🔄")).toHaveLength(2); // One in status icon, one in progress
+    // Just check that the reconnection progress text exists somewhere
+    expect(screen.getByText(/attempt 3\/5/)).toBeInTheDocument();
   });
 
-  describe("Disconnected State", () => {
-    beforeEach(() => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-        statusMessage: "Disconnected",
-        connectionQuality: "offline" as const,
-        canPerformRealtimeActions: false,
-      });
-    });
+  it("should render disconnected state", () => {
+    render(
+      <ConnectionStatus {...defaultProps} connectionState="disconnected" />
+    );
 
-    it("should display disconnected status with red indicator", () => {
-      render(<ConnectionStatus />);
-
-      expect(screen.getByText("Disconnected")).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          "Disconnected from server. Votes will be queued until reconnected."
-        )
-      ).toBeInTheDocument();
-    });
-
-    it("should show reconnect button when disconnected", () => {
-      render(<ConnectionStatus />);
-
-      const reconnectButton = screen.getByRole("button", {
-        name: /manually reconnect to server/i,
-      });
-      expect(reconnectButton).toBeInTheDocument();
-      expect(reconnectButton).toHaveTextContent("Reconnect");
-    });
-
-    it("should call manualReconnect when reconnect button is clicked", async () => {
-      const mockReconnect = vi.fn().mockResolvedValue(undefined);
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-        manualReconnect: mockReconnect,
-      });
-
-      render(<ConnectionStatus />);
-
-      const reconnectButton = screen.getByRole("button", {
-        name: /manually reconnect to server/i,
-      });
-      fireEvent.click(reconnectButton);
-
-      await waitFor(() => {
-        expect(mockReconnect).toHaveBeenCalledOnce();
-      });
-    });
-
-    it("should not show participant count when disconnected", () => {
-      render(<ConnectionStatus />);
-
-      expect(screen.queryByText(/participants/)).not.toBeInTheDocument();
-    });
+    expect(screen.getByText("Disconnected")).toBeInTheDocument();
+    expect(screen.getByText("No real-time updates")).toBeInTheDocument();
+    expect(screen.getByText("🔴")).toBeInTheDocument();
+    expect(
+      screen.getByText("You may not receive real-time updates")
+    ).toBeInTheDocument();
   });
 
-  describe("Reconnecting State", () => {
-    beforeEach(() => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-        isReconnecting: true,
-        reconnectAttempts: 2,
-        statusMessage: "Reconnecting... (attempt 2/5)",
-        connectionQuality: "poor" as const,
-        nextReconnectDelay: "3s",
-      });
-    });
+  it("should render error state with retry button", () => {
+    const onRetry = vi.fn();
+    render(
+      <ConnectionStatus
+        {...defaultProps}
+        connectionState="error"
+        error="Connection failed"
+        onRetry={onRetry}
+      />
+    );
 
-    it("should display reconnecting status with yellow indicator", () => {
-      render(<ConnectionStatus />);
+    expect(screen.getByText("Connection Error")).toBeInTheDocument();
+    expect(screen.getAllByText("Connection failed")).toHaveLength(2); // One in description, one in error section
 
-      expect(
-        screen.getByText("Reconnecting... (attempt 2/5)")
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          /Reconnecting\.\.\. \(attempt 2\/5\) - next attempt in 3s/
-        )
-      ).toBeInTheDocument();
-    });
-
-    it("should show reconnecting spinner", () => {
-      render(<ConnectionStatus />);
-
-      expect(screen.getByText("Reconnecting...")).toBeInTheDocument();
-      // Check for spinner element
-      const spinner =
-        screen.getByText("Reconnecting...").previousElementSibling;
-      expect(spinner).toHaveClass("animate-spin");
-    });
-
-    it("should not show reconnect button when reconnecting", () => {
-      render(<ConnectionStatus />);
-
-      expect(
-        screen.queryByRole("button", { name: /manually reconnect to server/i })
-      ).not.toBeInTheDocument();
-    });
+    const retryButton = screen.getByText("Retry Connection");
+    fireEvent.click(retryButton);
+    expect(onRetry).toHaveBeenCalled();
   });
 
-  describe("Offline State", () => {
-    beforeEach(() => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-        isOnline: false,
-        statusMessage: "Offline",
-        connectionQuality: "offline" as const,
-        canPerformRealtimeActions: false,
-      });
-    });
+  it("should show last sync time", () => {
+    const lastSync = new Date(Date.now() - 30000); // 30 seconds ago
+    render(<ConnectionStatus {...defaultProps} lastSync={lastSync} />);
 
-    it("should display offline status", () => {
-      render(<ConnectionStatus />);
-
-      expect(screen.getByText("Offline")).toBeInTheDocument();
-      expect(
-        screen.getByText("You are offline. Check your internet connection.")
-      ).toBeInTheDocument();
-    });
-
-    it("should disable reconnect button when offline", () => {
-      render(<ConnectionStatus />);
-
-      const reconnectButton = screen.getByRole("button", {
-        name: /manually reconnect to server/i,
-      });
-      expect(reconnectButton).toBeDisabled();
-    });
+    expect(screen.getByText(/Last sync: 30s ago/)).toBeInTheDocument();
   });
 
-  describe("Poor Connection Quality", () => {
-    beforeEach(() => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        connectionQuality: "poor" as const,
-        statusMessage: "Connected (poor quality)",
-      });
-    });
+  it("should format last sync time correctly", () => {
+    const lastSync = new Date(Date.now() - 90000); // 90 seconds ago
+    render(<ConnectionStatus {...defaultProps} lastSync={lastSync} />);
 
-    it("should display poor connection warning", () => {
-      render(<ConnectionStatus />);
-
-      expect(
-        screen.getByText(
-          "Connection is unstable. Some features may be delayed."
-        )
-      ).toBeInTheDocument();
-    });
+    expect(screen.getByText(/Last sync: 1m ago/)).toBeInTheDocument();
   });
 
-  describe("Custom Callbacks", () => {
-    it("should call custom onReconnect callback", async () => {
-      const mockOnReconnect = vi.fn();
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-      });
+  it("should show participant count for non-connected states", () => {
+    render(
+      <ConnectionStatus
+        {...defaultProps}
+        connectionState="disconnected"
+        participantCount={3}
+      />
+    );
 
-      render(<ConnectionStatus onReconnect={mockOnReconnect} />);
-
-      const reconnectButton = screen.getByRole("button", {
-        name: /manually reconnect to server/i,
-      });
-      fireEvent.click(reconnectButton);
-
-      await waitFor(() => {
-        expect(mockOnReconnect).toHaveBeenCalledOnce();
-      });
-    });
-
-    it("should call custom onDisconnect callback", () => {
-      const mockOnDisconnect = vi.fn();
-
-      render(<ConnectionStatus onDisconnect={mockOnDisconnect} />);
-
-      const disconnectButton = screen.getByRole("button", {
-        name: /disconnect from server/i,
-      });
-      fireEvent.click(disconnectButton);
-
-      expect(mockOnDisconnect).toHaveBeenCalledOnce();
-    });
+    expect(screen.getByText("Last known: 3 participants")).toBeInTheDocument();
   });
 
-  describe("Compact Mode", () => {
-    it("should render compact version when compact=true", () => {
-      render(<ConnectionStatus compact={true} />);
+  it("should handle singular participant count", () => {
+    render(<ConnectionStatus {...defaultProps} participantCount={1} />);
 
-      expect(screen.getByText("Connected")).toBeInTheDocument();
-      expect(screen.getByText("(5)")).toBeInTheDocument();
-
-      // Should not show detailed status text in compact mode
-      expect(
-        screen.queryByText("Connected and ready for real-time updates.")
-      ).not.toBeInTheDocument();
-    });
-
-    it("should not show participant count in compact mode when showParticipantCount=false", () => {
-      render(<ConnectionStatus compact={true} showParticipantCount={false} />);
-
-      expect(screen.getByText("Connected")).toBeInTheDocument();
-      expect(screen.queryByText("(5)")).not.toBeInTheDocument();
-    });
+    expect(screen.getByText("participant")).toBeInTheDocument();
+    expect(screen.queryByText("participants")).not.toBeInTheDocument();
   });
 
-  describe("Configuration Options", () => {
-    it("should hide participant count when showParticipantCount=false", () => {
-      render(<ConnectionStatus showParticipantCount={false} />);
+  it("should hide participant count when showParticipantCount is false", () => {
+    render(<ConnectionStatus {...defaultProps} showParticipantCount={false} />);
 
-      expect(screen.queryByText(/participants/)).not.toBeInTheDocument();
-    });
-
-    it("should hide reconnect button when showReconnectButton=false", () => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-      });
-
-      render(<ConnectionStatus showReconnectButton={false} />);
-
-      expect(
-        screen.queryByRole("button", { name: /manually reconnect to server/i })
-      ).not.toBeInTheDocument();
-    });
-
-    it("should apply custom className", () => {
-      const { container } = render(
-        <ConnectionStatus className="custom-class" />
-      );
-
-      expect(container.firstChild).toHaveClass("custom-class");
-    });
+    expect(screen.queryByText("5")).not.toBeInTheDocument();
+    expect(screen.queryByText("participants")).not.toBeInTheDocument();
   });
 
-  describe("Accessibility", () => {
-    it("should have proper ARIA labels", () => {
-      render(<ConnectionStatus />);
+  it("should render compact version", () => {
+    render(<ConnectionStatus {...defaultProps} compact={true} />);
 
-      expect(
-        screen.getByLabelText("Connection status: connected")
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: /disconnect from server/i })
-      ).toBeInTheDocument();
-    });
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("• 5 online")).toBeInTheDocument();
 
-    it("should have proper ARIA labels for disconnected state", () => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-      });
-
-      render(<ConnectionStatus />);
-
-      expect(
-        screen.getByLabelText("Connection status: disconnected")
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: /manually reconnect to server/i })
-      ).toBeInTheDocument();
-    });
-
-    it("should have proper ARIA labels for reconnecting state", () => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-        isReconnecting: true,
-      });
-
-      render(<ConnectionStatus />);
-
-      expect(
-        screen.getByLabelText("Connection status: reconnecting")
-      ).toBeInTheDocument();
-    });
+    // Should not show detailed description in compact mode
+    expect(
+      screen.queryByText("Real-time updates active")
+    ).not.toBeInTheDocument();
   });
 
-  describe("Max Reconnect Attempts", () => {
-    it("should show appropriate message when max reconnect attempts reached", () => {
-      mockUseConnectionStatus.mockReturnValue({
-        ...defaultMockReturn,
-        isConnected: false,
-        reconnectAttempts: 5,
-        maxReconnectAttempts: 5,
-        statusMessage: "Connection failed",
-      });
+  it("should render compact version without participant count", () => {
+    render(
+      <ConnectionStatus
+        {...defaultProps}
+        compact={true}
+        showParticipantCount={false}
+      />
+    );
 
-      render(<ConnectionStatus />);
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText("• 5 online")).not.toBeInTheDocument();
+  });
 
-      expect(
-        screen.getByText(
-          "Connection failed after multiple attempts. Please refresh the page."
-        )
-      ).toBeInTheDocument();
-    });
+  it("should show reconnect link for disconnected state", () => {
+    const onRetry = vi.fn();
+    render(
+      <ConnectionStatus
+        {...defaultProps}
+        connectionState="disconnected"
+        onRetry={onRetry}
+      />
+    );
+
+    const reconnectLink = screen.getByText("Try to reconnect");
+    fireEvent.click(reconnectLink);
+    expect(onRetry).toHaveBeenCalled();
+  });
+
+  it("should apply custom className", () => {
+    const { container } = render(
+      <ConnectionStatus {...defaultProps} className="custom-class" />
+    );
+
+    expect(container.firstChild).toHaveClass("custom-class");
+  });
+
+  it("should show appropriate colors for different states", () => {
+    const { rerender, container } = render(
+      <ConnectionStatus {...defaultProps} />
+    );
+    expect(container.firstChild).toHaveClass(
+      "bg-green-100",
+      "border-green-400",
+      "text-green-700"
+    );
+
+    rerender(
+      <ConnectionStatus {...defaultProps} connectionState="connecting" />
+    );
+    expect(container.firstChild).toHaveClass(
+      "bg-yellow-100",
+      "border-yellow-400",
+      "text-yellow-700"
+    );
+
+    rerender(<ConnectionStatus {...defaultProps} connectionState="error" />);
+    expect(container.firstChild).toHaveClass(
+      "bg-red-100",
+      "border-red-400",
+      "text-red-700"
+    );
   });
 });

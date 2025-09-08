@@ -1,268 +1,137 @@
-# WebSocket Integration
+# Pizza API Service
 
-This document describes the WebSocket integration for real-time polling functionality.
+This directory contains the API service layer for pizza poll operations with enhanced error handling, retry logic, and TypeScript interfaces.
 
-## Overview
+## Files
 
-The WebSocket integration provides real-time communication between the client and server for:
+### `pizzaApiService.ts`
 
-- Live vote updates
-- Participant tracking
-- Connection status monitoring
-- Offline support with vote queuing
+The main API service for pizza poll operations. Features:
 
-## Architecture
+- **Session Management**: Automatic session creation, validation, and persistence
+- **Retry Logic**: Exponential backoff with jitter for failed requests
+- **Error Handling**: Enhanced error messages and proper error classification
+- **TypeScript Support**: Full type safety with comprehensive interfaces
+- **Rate Limiting**: Proper handling of rate limiting with retry-after headers
 
-### WebSocket Service (`websocketService.ts`)
+### `apiService.ts`
 
-The main service class that handles Socket.io client connections:
+The original general-purpose API service that provides broader functionality for the entire application.
 
-- **Connection Management**: Automatic reconnection with exponential backoff
-- **Event Handling**: Structured event system for poll updates and voting
-- **Offline Detection**: Browser online/offline event handling
-- **Message Queuing**: Queues messages when offline for later transmission
+### `websocketService.ts`
 
-### Custom Hooks
+WebSocket service for real-time communication with the backend.
 
-#### `useWebSocket(autoConnect?: boolean)`
-
-Basic WebSocket connection management.
+## Pizza API Service Usage
 
 ```typescript
-const { isConnected, connect, disconnect, service } = useWebSocket(true);
+import { pizzaApiService } from "./services/pizzaApiService";
+
+// Get poll data
+const pollData = await pizzaApiService.getPollData();
+
+// Submit a vote
+const voteResult = await pizzaApiService.submitVote("yes");
+
+// Get user's current vote
+const myVote = await pizzaApiService.getMyVote();
+
+// Get session information
+const sessionInfo = await pizzaApiService.getSessionInfo();
+
+// Validate session
+const validation = await pizzaApiService.validateSession();
+
+// Get poll results
+const results = await pizzaApiService.getPollResults();
 ```
 
-#### `usePollSubscription(pollId: string | null)`
+## Key Features
 
-Manages poll subscription and real-time updates.
+### Session Management
 
-```typescript
-const { poll, loading, error, joinPoll, leavePoll, requestSync } =
-  usePollSubscription("poll-123");
-```
+- Automatic session creation and persistence in localStorage
+- Session validation and expiry handling (24-hour expiry)
+- Session conflict resolution with server
+- Session statistics and monitoring
 
-#### `useVoting(pollId: string)`
+### Error Handling
 
-Handles voting functionality with optimistic updates.
+- Network error detection and user-friendly messages
+- HTTP status code specific error messages
+- Rate limiting detection with retry-after support
+- Proper error classification (retryable vs non-retryable)
 
-```typescript
-const { currentVote, isVoting, castVote, changeVote, canVote } =
-  useVoting("poll-123");
-```
+### Retry Logic
 
-#### `useConnectionStatus()`
+- Exponential backoff with jitter to prevent thundering herd
+- Configurable retry policies for different operations
+- Limited retries for vote submissions to prevent duplicates
+- Automatic retry for server errors and rate limiting
 
-Provides detailed connection status and utilities.
+### TypeScript Support
 
-```typescript
-const { statusMessage, connectionQuality, participantCount, manualReconnect } =
-  useConnectionStatus();
-```
-
-## Event System
-
-### Client to Server Events
-
-- `join-poll`: Join a specific poll room
-- `leave-poll`: Leave a poll room
-- `cast-vote`: Submit a vote
-- `request-sync`: Request data synchronization
-
-### Server to Client Events
-
-- `poll-update`: Receive updated poll data
-- `vote-cast`: Notification of a new vote
-- `participant-count`: Updated participant count
-- `connection-status`: Connection status update
-- `error`: Error notifications
-- `sync-complete`: Data synchronization complete
-
-## Features
-
-### Automatic Reconnection
-
-The service automatically attempts to reconnect with:
-
-- Exponential backoff (1s, 2s, 4s, 8s, 16s, 30s max)
-- Maximum 5 reconnection attempts
-- Automatic poll re-joining on reconnection
-
-### Optimistic Updates
-
-Votes are applied immediately to the UI and rolled back if they fail:
-
-- Immediate visual feedback
-- Automatic rollback on errors
-- Conflict resolution with server data
-
-### Offline Support
-
-- Detects browser online/offline status
-- Queues votes when offline
-- Automatic sync when connection is restored
-- User notifications for offline state
-
-### Connection Quality Monitoring
-
-- **Good**: Connected with recent sync
-- **Poor**: Connected but unstable (recent reconnects or old sync)
-- **Offline**: Not connected or browser offline
-
-## Usage Examples
-
-### Basic Connection
-
-```typescript
-import { useWebSocket } from "../hooks";
-
-function MyComponent() {
-  const { isConnected, connect, disconnect } = useWebSocket(true);
-
-  return (
-    <div>
-      Status: {isConnected ? "Connected" : "Disconnected"}
-      {!isConnected && <button onClick={connect}>Connect</button>}
-    </div>
-  );
-}
-```
-
-### Poll Subscription
-
-```typescript
-import { usePollSubscription } from "../hooks";
-
-function PollComponent({ pollId }: { pollId: string }) {
-  const { poll, loading, error, requestSync } = usePollSubscription(pollId);
-
-  if (loading) return <div>Loading...</div>;
-  if (error) return <div>Error: {error}</div>;
-  if (!poll) return <div>No poll data</div>;
-
-  return (
-    <div>
-      <h2>{poll.title}</h2>
-      <button onClick={requestSync}>Refresh</button>
-      {/* Poll options */}
-    </div>
-  );
-}
-```
-
-### Voting
-
-```typescript
-import { useVoting } from "../hooks";
-
-function VotingComponent({ pollId }: { pollId: string }) {
-  const { currentVote, isVoting, castVote, canVote } = useVoting(pollId);
-
-  const handleVote = (optionId: string) => {
-    if (canVote()) {
-      castVote(optionId);
-    }
-  };
-
-  return (
-    <div>
-      {/* Voting options */}
-      <button
-        onClick={() => handleVote("option-1")}
-        disabled={!canVote() || isVoting}
-      >
-        Vote for Option 1
-      </button>
-    </div>
-  );
-}
-```
-
-### Connection Status
-
-```typescript
-import { useConnectionStatus } from "../hooks";
-
-function ConnectionIndicator() {
-  const {
-    statusMessage,
-    connectionQuality,
-    manualReconnect,
-    canPerformRealtimeActions,
-  } = useConnectionStatus();
-
-  const getStatusColor = () => {
-    switch (connectionQuality) {
-      case "good":
-        return "green";
-      case "poor":
-        return "yellow";
-      case "offline":
-        return "red";
-    }
-  };
-
-  return (
-    <div style={{ color: getStatusColor() }}>
-      {statusMessage}
-      {!canPerformRealtimeActions && (
-        <button onClick={manualReconnect}>Reconnect</button>
-      )}
-    </div>
-  );
-}
-```
-
-## Error Handling
-
-The system handles various error scenarios:
-
-- **Connection Errors**: Automatic reconnection attempts
-- **Vote Errors**: Optimistic update rollback
-- **Network Errors**: Offline detection and queuing
-- **Server Errors**: User-friendly error messages
-
-## Testing
-
-The hooks are fully tested with:
-
-- Unit tests for individual hooks
-- Integration tests for hook interactions
-- Mock services for isolated testing
-- Error scenario testing
-
-Run tests with:
-
-```bash
-npm test
-```
+- Comprehensive type definitions for all API operations
+- Strict typing for pizza poll options ("yes" | "no")
+- Full IntelliSense support in IDEs
+- Type-safe error handling
 
 ## Configuration
 
-WebSocket service configuration:
+The service uses environment variables for configuration:
 
-```typescript
-const service = new WebSocketService("http://localhost:3001");
+- `VITE_API_URL`: Backend API URL (defaults to http://localhost:3001/api)
+
+## Testing
+
+Run the unit tests:
+
+```bash
+npm test src/services/__tests__/pizzaApiService.test.ts
 ```
 
-Default configuration:
+Run integration tests (requires backend):
 
-- Auto-connect: enabled
-- Reconnection attempts: 5
-- Reconnection delay: 1s to 30s (exponential backoff)
-- Timeout: 20s
-- Heartbeat: 30s intervals
+```bash
+RUN_INTEGRATION_TESTS=true npm test src/services/__tests__/pizzaApiService.integration.test.ts
+```
 
-## Browser Compatibility
+## Error Types
 
-Requires:
+The service defines specific error types:
 
-- WebSocket support (all modern browsers)
-- Socket.io client library
-- ES6+ features (async/await, destructuring)
+```typescript
+interface PizzaApiError {
+  success: false;
+  error: {
+    message: string;
+    code?: string;
+    statusCode: number;
+    retryAfter?: number; // For rate limiting
+    details?: any;
+  };
+}
+```
 
-## Performance Considerations
+## Session Statistics
 
-- Connection pooling: Single connection per client
-- Event throttling: Prevents UI flooding
-- Memory management: Automatic cleanup on unmount
-- Efficient re-renders: React.memo and selective updates
+Get detailed session information:
+
+```typescript
+const stats = pizzaApiService.getSessionStats();
+// Returns:
+// {
+//   sessionId: string | null;
+//   isValid: boolean;
+//   age: number | null; // milliseconds since creation
+//   expiresIn: number | null; // milliseconds until expiry
+// }
+```
+
+## Best Practices
+
+1. **Error Handling**: Always wrap API calls in try-catch blocks
+2. **Session Management**: Let the service handle session lifecycle automatically
+3. **Rate Limiting**: Respect rate limiting errors and don't retry immediately
+4. **Type Safety**: Use the provided TypeScript interfaces for type safety
+5. **Testing**: Mock the service in component tests, use integration tests for API validation

@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { connectDatabase, disconnectDatabase } from "../utils/database";
+import { seedPizzaPoll } from "./seed-pizza-poll";
 
 const prisma = new PrismaClient();
 
@@ -64,7 +65,7 @@ async function seedDatabase() {
         title: "Friday Pizza Party - What should we order?",
         description:
           "Help us decide what pizza to order for our Friday team lunch! Vote for your favorite option.",
-        options: samplePollOptions as any,
+        options: JSON.stringify(samplePollOptions),
         isActive: true,
       },
     });
@@ -115,6 +116,10 @@ async function seedDatabase() {
     }
 
     console.log(`✅ Created ${activeSessions.length} active sessions`);
+
+    // Seed pizza poll
+    console.log("\n🍕 Seeding pizza poll...");
+    await seedPizzaPoll();
 
     // Display seeding summary
     const totalPolls = await prisma.poll.count();

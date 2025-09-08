@@ -1,323 +1,205 @@
-import React, { useCallback, useMemo } from "react";
-import { useConnectionStatus } from "../../hooks/useConnectionStatus";
-import { useOfflineSupport } from "../../hooks/useOfflineSupport";
+import { type ConnectionState } from "../../services/websocketService";
 
-interface ConnectionStatusProps {
+export interface ConnectionStatusProps {
+  connectionState: ConnectionState;
+  participantCount: number;
+  lastSync: Date | null;
+  reconnectAttempts: number;
+  error: string | null;
+  onRetry?: () => void;
   className?: string;
   showParticipantCount?: boolean;
-  showReconnectButton?: boolean;
-  showLastSync?: boolean;
   compact?: boolean;
-  onReconnect?: () => void;
-  onDisconnect?: () => void;
 }
 
-/**
- * ConnectionStatus Component
- *
- * Displays real-time connection status with visual indicators for:
- * - Connected, disconnected, and reconnecting states
- * - Participant count with live updates
- * - Manual reconnection functionality
- *
- * Requirements: 4.2, 9.2, 9.3, 12.1
- */
-export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
+export const ConnectionStatus = ({
+  connectionState,
+  participantCount,
+  lastSync,
+  reconnectAttempts,
+  error,
+  onRetry,
   className = "",
   showParticipantCount = true,
-  showReconnectButton = true,
-  showLastSync = false,
   compact = false,
-  onReconnect,
-  onDisconnect,
-}) => {
-  const {
-    isConnected,
-    isReconnecting,
-    isOnline,
-    isOffline,
-    participantCount,
-    lastSync,
-    reconnectAttempts,
-    maxReconnectAttempts,
-    connectionQuality,
-    statusMessage,
-    canPerformRealtimeActions,
-    nextReconnectDelay,
-    manualReconnect,
-    disconnect,
-    offlineDuration,
-  } = useConnectionStatus();
-
-  const { offlineStatus, hasAnyOfflineData } = useOfflineSupport();
-
-  // Handle reconnection with custom callback support
-  const handleReconnect = useCallback(async () => {
-    if (onReconnect) {
-      onReconnect();
-    } else {
-      await manualReconnect();
-    }
-  }, [onReconnect, manualReconnect]);
-
-  // Handle disconnection with custom callback support
-  const handleDisconnect = useCallback(() => {
-    if (onDisconnect) {
-      onDisconnect();
-    } else {
-      disconnect();
-    }
-  }, [onDisconnect, disconnect]);
-
-  // Get connection status icon and color
-  const getConnectionIndicator = useMemo(() => {
-    if (isOffline || !isOnline) {
-      return {
-        icon: "🔴",
-        color: "text-red-600",
-        bgColor: "bg-red-50",
-        borderColor: "border-red-200",
-        dotColor: "bg-red-500",
-      };
-    }
-
-    if (isReconnecting) {
-      return {
-        icon: "🟡",
-        color: "text-yellow-600",
-        bgColor: "bg-yellow-50",
-        borderColor: "border-yellow-200",
-        dotColor: "bg-yellow-500",
-      };
-    }
-
-    if (!isConnected) {
-      return {
-        icon: "🔴",
-        color: "text-red-600",
-        bgColor: "bg-red-50",
-        borderColor: "border-red-200",
-        dotColor: "bg-red-500",
-      };
-    }
-
-    // Connected states based on quality
-    switch (connectionQuality) {
-      case "poor":
-        return {
-          icon: "🟡",
-          color: "text-yellow-600",
-          bgColor: "bg-yellow-50",
-          borderColor: "border-yellow-200",
-          dotColor: "bg-yellow-500",
-        };
-      case "good":
+}: ConnectionStatusProps) => {
+  const getStatusColor = () => {
+    switch (connectionState) {
+      case "connected":
+        return "bg-green-100 border-green-400 text-green-700";
+      case "connecting":
+      case "reconnecting":
+        return "bg-yellow-100 border-yellow-400 text-yellow-700";
+      case "disconnected":
+      case "error":
+        return "bg-red-100 border-red-400 text-red-700";
       default:
-        return {
-          icon: "🟢",
-          color: "text-green-600",
-          bgColor: "bg-green-50",
-          borderColor: "border-green-200",
-          dotColor: "bg-green-500",
-        };
+        return "bg-gray-100 border-gray-400 text-gray-700";
     }
-  }, [isOffline, isOnline, isConnected, isReconnecting, connectionQuality]);
+  };
 
-  // Get status message that respects showParticipantCount setting
-  const getDisplayStatusMessage = useCallback(() => {
-    if (!showParticipantCount) {
-      // Return status message without participant count
-      if (isOffline || !isOnline) {
-        const queuedCount =
-          offlineStatus.offlineVoteCount + offlineStatus.queuedVoteCount;
-        return queuedCount > 0 ? `Offline (${queuedCount} queued)` : "Offline";
-      }
-      if (isReconnecting) {
-        return `Reconnecting... (attempt ${reconnectAttempts}/${maxReconnectAttempts})`;
-      }
-      if (!isConnected) {
-        if (reconnectAttempts >= maxReconnectAttempts) {
-          return "Connection failed";
-        }
+  const getStatusIcon = () => {
+    switch (connectionState) {
+      case "connected":
+        return "🟢";
+      case "connecting":
+        return "🟡";
+      case "reconnecting":
+        return "🔄";
+      case "disconnected":
+      case "error":
+        return "🔴";
+      default:
+        return "⚪";
+    }
+  };
+
+  const getStatusText = () => {
+    switch (connectionState) {
+      case "connected":
+        return "Connected";
+      case "connecting":
+        return "Connecting...";
+      case "reconnecting":
+        return `Reconnecting... (${reconnectAttempts}/5)`;
+      case "disconnected":
         return "Disconnected";
-      }
-      return "Connected";
+      case "error":
+        return "Connection Error";
+      default:
+        return "Unknown";
     }
-    return statusMessage;
-  }, [
-    showParticipantCount,
-    statusMessage,
-    isOffline,
-    isOnline,
-    isConnected,
-    isReconnecting,
-    reconnectAttempts,
-    maxReconnectAttempts,
-    offlineStatus,
-  ]);
+  };
 
-  // Get detailed status text
-  const getDetailedStatus = useCallback(() => {
-    if (isOffline || !isOnline) {
-      const queuedCount =
-        offlineStatus.offlineVoteCount + offlineStatus.queuedVoteCount;
-      const durationText =
-        offlineDuration > 60000
-          ? `${Math.round(offlineDuration / 60000)}m`
-          : `${Math.round(offlineDuration / 1000)}s`;
-
-      if (queuedCount > 0) {
-        return `Offline for ${durationText}. ${queuedCount} vote${
-          queuedCount === 1 ? "" : "s"
-        } queued for sync.`;
-      }
-      return `Offline for ${durationText}. Votes will be queued until connection is restored.`;
+  const getStatusDescription = () => {
+    switch (connectionState) {
+      case "connected":
+        return "Real-time updates active";
+      case "connecting":
+        return "Establishing connection...";
+      case "reconnecting":
+        return "Attempting to restore connection";
+      case "disconnected":
+        return "No real-time updates";
+      case "error":
+        return "Connection failed";
+      default:
+        return "";
     }
+  };
 
-    if (isReconnecting) {
-      return `Reconnecting... (attempt ${reconnectAttempts}/${maxReconnectAttempts})${
-        nextReconnectDelay !== "now"
-          ? ` - next attempt in ${nextReconnectDelay}`
-          : ""
-      }`;
+  const formatLastSync = () => {
+    if (!lastSync) return "Never";
+
+    const now = new Date();
+    const syncDate = lastSync instanceof Date ? lastSync : new Date(lastSync);
+    const diffMs = now.getTime() - syncDate.getTime();
+    const diffSeconds = Math.floor(diffMs / 1000);
+
+    if (diffSeconds < 60) {
+      return `${diffSeconds}s ago`;
+    } else if (diffSeconds < 3600) {
+      return `${Math.floor(diffSeconds / 60)}m ago`;
+    } else {
+      return lastSync.toLocaleTimeString();
     }
+  };
 
-    if (!isConnected) {
-      if (reconnectAttempts >= maxReconnectAttempts) {
-        return "Connection failed after multiple attempts. Please refresh the page.";
-      }
-      return "Disconnected from server. Votes will be queued until reconnected.";
-    }
-
-    if (connectionQuality === "poor") {
-      return "Connection is unstable. Some features may be delayed.";
-    }
-
-    const syncingText = offlineStatus.isProcessingOfflineVotes
-      ? " Syncing offline votes..."
-      : "";
-    return `Connected and ready for real-time updates.${syncingText}`;
-  }, [
-    isOffline,
-    isOnline,
-    isConnected,
-    isReconnecting,
-    reconnectAttempts,
-    maxReconnectAttempts,
-    nextReconnectDelay,
-    connectionQuality,
-    offlineStatus,
-    offlineDuration,
-  ]);
-
-  // Render compact version
   if (compact) {
     return (
-      <div className={`inline-flex items-center gap-2 ${className}`}>
-        <div
-          className={`w-2 h-2 rounded-full ${getConnectionIndicator.dotColor} ${
-            isReconnecting ? "animate-pulse" : ""
-          }`}
-          title={statusMessage}
-        />
-        <span className={`text-sm ${getConnectionIndicator.color}`}>
-          {isConnected
-            ? "Connected"
-            : isReconnecting
-            ? "Reconnecting"
-            : "Offline"}
-        </span>
-        {showParticipantCount && isConnected && participantCount > 0 && (
-          <span className="text-xs text-gray-500">({participantCount})</span>
+      <div
+        className={`inline-flex items-center space-x-2 px-2 py-1 rounded-md text-sm ${getStatusColor()} ${className}`}
+      >
+        <span className="text-sm">{getStatusIcon()}</span>
+        <span className="font-medium">{getStatusText()}</span>
+        {showParticipantCount && connectionState === "connected" && (
+          <span className="text-xs">• {participantCount} online</span>
         )}
       </div>
     );
   }
 
-  // Render full version
   return (
-    <div
-      className={`flex items-center justify-between p-3 rounded-lg border ${getConnectionIndicator.bgColor} ${getConnectionIndicator.borderColor} ${className}`}
-    >
-      <div className="flex items-center gap-3 flex-1">
-        {/* Connection Status Indicator */}
-        <div className="flex items-center gap-2">
-          <div
-            className={`w-3 h-3 rounded-full ${
-              getConnectionIndicator.dotColor
-            } ${isReconnecting ? "animate-pulse" : ""}`}
-            aria-label={`Connection status: ${
-              isConnected
-                ? "connected"
-                : isReconnecting
-                ? "reconnecting"
-                : "disconnected"
-            }`}
-          />
+    <div className={`border rounded-lg p-3 ${getStatusColor()} ${className}`}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center space-x-2">
+          <span className="text-lg">{getStatusIcon()}</span>
           <div className="flex flex-col">
-            <span
-              className={`font-medium text-sm ${getConnectionIndicator.color}`}
-            >
-              {getDisplayStatusMessage()}
-            </span>
-            <span className="text-xs text-gray-600">{getDetailedStatus()}</span>
+            <span className="font-medium">{getStatusText()}</span>
+            <span className="text-xs opacity-75">{getStatusDescription()}</span>
           </div>
         </div>
 
-        {/* Participant Count */}
-        {showParticipantCount && isConnected && (
-          <div className="flex items-center gap-1 text-sm text-gray-600">
-            <span className="text-lg" role="img" aria-label="participants">
-              👥
-            </span>
-            <span>
-              {participantCount} participant{participantCount !== 1 ? "s" : ""}
-            </span>
-          </div>
-        )}
-
-        {/* Last Sync Time */}
-        {showLastSync && isConnected && (
-          <div className="text-xs text-gray-500">
-            Last sync: {lastSync.toLocaleTimeString()}
+        {showParticipantCount && connectionState === "connected" && (
+          <div className="text-right">
+            <div className="text-sm font-medium">👥 {participantCount}</div>
+            <div className="text-xs opacity-75">
+              participant{participantCount !== 1 ? "s" : ""}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Action Buttons */}
-      {showReconnectButton && (
-        <div className="flex items-center gap-2">
-          {!isConnected && !isReconnecting && (
+      {/* Participant count for non-connected states */}
+      {showParticipantCount &&
+        connectionState !== "connected" &&
+        participantCount > 0 && (
+          <div className="mt-2 text-sm opacity-75">
+            Last known: {participantCount} participant
+            {participantCount !== 1 ? "s" : ""}
+          </div>
+        )}
+
+      {/* Error message */}
+      {error && (
+        <div className="mt-2 text-sm">
+          <div className="font-medium">Error:</div>
+          <div className="break-words">{error}</div>
+          {onRetry && (
             <button
-              onClick={handleReconnect}
-              disabled={!isOnline}
-              className="px-3 py-1 text-xs font-medium text-white bg-blue-600 rounded hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              aria-label="Manually reconnect to server"
+              onClick={onRetry}
+              className="mt-2 px-3 py-1 bg-red-500 hover:bg-red-600 text-white text-xs rounded transition-colors"
             >
-              Reconnect
+              Retry Connection
             </button>
           )}
+        </div>
+      )}
 
-          {isConnected && (
+      {/* Connection details */}
+      {connectionState === "connected" && lastSync && (
+        <div className="mt-2 text-xs opacity-75 border-t pt-2">
+          <div>Last sync: {formatLastSync()}</div>
+        </div>
+      )}
+
+      {/* Reconnection progress */}
+      {connectionState === "reconnecting" && (
+        <div className="mt-2 text-xs">
+          <div className="flex items-center space-x-2">
+            <div className="animate-spin">🔄</div>
+            <span>Reconnecting... (attempt {reconnectAttempts}/5)</span>
+          </div>
+          <div className="mt-1 text-xs opacity-75">
+            Please wait while we restore your connection
+          </div>
+        </div>
+      )}
+
+      {/* Disconnected state guidance */}
+      {connectionState === "disconnected" && (
+        <div className="mt-2 text-xs opacity-75">
+          <div>You may not receive real-time updates</div>
+          {onRetry && (
             <button
-              onClick={handleDisconnect}
-              className="px-3 py-1 text-xs font-medium text-gray-600 bg-gray-200 rounded hover:bg-gray-300 transition-colors"
-              aria-label="Disconnect from server"
+              onClick={onRetry}
+              className="mt-1 text-blue-600 hover:text-blue-800 underline"
             >
-              Disconnect
+              Try to reconnect
             </button>
-          )}
-
-          {isReconnecting && (
-            <div className="flex items-center gap-1 text-xs text-gray-500">
-              <div className="w-3 h-3 border border-gray-400 border-t-transparent rounded-full animate-spin"></div>
-              <span>Reconnecting...</span>
-            </div>
           )}
         </div>
       )}
     </div>
   );
 };
-
-export default ConnectionStatus;

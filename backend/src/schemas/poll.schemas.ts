@@ -46,7 +46,7 @@ export const pollQuerySchema = z.object({
   active: z
     .string()
     .optional()
-    .transform((val) => val === "true"),
+    .transform((val) => (val === undefined ? undefined : val === "true")),
   limit: z
     .string()
     .optional()

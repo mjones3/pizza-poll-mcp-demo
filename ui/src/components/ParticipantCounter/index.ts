@@ -1,2 +1,2 @@
-export { ParticipantCounter, default } from "./ParticipantCounter";
-export { ParticipantCounterExample } from "./ParticipantCounterExample";
+export { ParticipantCounter } from "./ParticipantCounter";
+export type { ParticipantCounterProps } from "./ParticipantCounter";

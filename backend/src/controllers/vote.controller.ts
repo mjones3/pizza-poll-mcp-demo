@@ -34,14 +34,18 @@ export class VoteController {
       const { id: pollId } = req.params;
       const { optionId } = req.body;
 
-      // Generate or get session ID from request
-      // In a real app, this would come from session middleware
+      // Enhanced session ID management
       let sessionId = req.headers["x-session-id"] as string;
+      let sessionConflictResolved = false;
+
       if (!sessionId) {
         sessionId = randomUUID();
+        console.log("🆕 Generated new session ID:", sessionId);
+      } else {
+        console.log("🔑 Using existing session ID:", sessionId);
       }
 
-      // Use database transaction for concurrent vote processing
+      // Use database transaction for concurrent vote processing with enhanced conflict resolution
       const result = await databaseService.transaction(async (tx) => {
         // Check if poll exists and is active
         const poll = await tx.poll.findUnique({
@@ -57,23 +61,78 @@ export class VoteController {
         }
 
         // Validate that the option exists in the poll
-        const pollOptions = poll.options as any[];
+        const pollOptions = JSON.parse(poll.options as string) as any[];
         const validOption = pollOptions.find((opt) => opt.id === optionId);
         if (!validOption) {
           throw new CustomError("Invalid option ID", 400);
         }
 
-        // Create or update session
-        await tx.session.upsert({
+        // Enhanced session management with conflict detection
+        const existingSession = await tx.session.findUnique({
           where: { id: sessionId },
-          update: { lastSeen: new Date() },
-          create: {
-            id: sessionId,
-            pollId: pollId,
+        });
+
+        let sessionData;
+        if (existingSession) {
+          // Update existing session
+          sessionData = await tx.session.update({
+            where: { id: sessionId },
+            data: {
+              lastSeen: new Date(),
+              pollId: pollId, // Ensure session is associated with current poll
+            },
+          });
+
+          // Check if session was associated with a different poll (conflict)
+          if (existingSession.pollId !== pollId) {
+            console.log(
+              `⚠️ Session conflict detected: session ${sessionId} moved from poll ${existingSession.pollId} to ${pollId}`
+            );
+            sessionConflictResolved = true;
+          }
+        } else {
+          // Create new session
+          sessionData = await tx.session.create({
+            data: {
+              id: sessionId,
+              pollId: pollId,
+              connectedAt: new Date(),
+              lastSeen: new Date(),
+            },
+          });
+          console.log("🆕 Created new session in database:", sessionId);
+        }
+
+        // Enhanced vote conflict resolution
+        const existingVote = await tx.vote.findUnique({
+          where: {
+            pollId_sessionId: {
+              pollId: pollId,
+              sessionId: sessionId,
+            },
           },
         });
 
-        // Cast vote (upsert to handle vote changes)
+        let voteConflictInfo = null;
+        if (existingVote && existingVote.optionId !== optionId) {
+          voteConflictInfo = {
+            previousVote: {
+              optionId: existingVote.optionId,
+              votedAt: existingVote.votedAt,
+            },
+            newVote: {
+              optionId: optionId,
+              votedAt: new Date(),
+            },
+            conflictType: "vote_change",
+            resolved: true,
+          };
+          console.log(
+            `🔄 Vote conflict resolved: session ${sessionId} changed vote from ${existingVote.optionId} to ${optionId}`
+          );
+        }
+
+        // Cast vote with atomic upsert for conflict resolution
         const vote = await tx.vote.upsert({
           where: {
             pollId_sessionId: {
@@ -92,7 +151,13 @@ export class VoteController {
           },
         });
 
-        return { vote, poll };
+        return {
+          vote,
+          poll,
+          session: sessionData,
+          voteConflictInfo,
+          sessionConflictResolved,
+        };
       });
 
       // Get updated vote counts and statistics
@@ -123,8 +188,19 @@ export class VoteController {
         }
       }
 
-      // Set session ID in response header for client to store
+      // Set session ID and conflict resolution headers
       res.setHeader("x-session-id", sessionId);
+      if (sessionConflictResolved) {
+        res.setHeader("x-session-conflict", "resolved");
+      }
+
+      // Prepare response message based on conflict resolution
+      let message = "Vote submitted successfully";
+      if (result.voteConflictInfo) {
+        message = `Vote updated successfully (changed from ${result.voteConflictInfo.previousVote.optionId} to ${optionId})`;
+      } else if (sessionConflictResolved) {
+        message = "Vote submitted successfully (session conflict resolved)";
+      }
 
       res.status(200).json({
         success: true,
@@ -139,8 +215,22 @@ export class VoteController {
           poll: pollResponse,
           totalVotes,
           activeParticipants: activeSessionCount,
+          session: {
+            id: result.session.id,
+            pollId: result.session.pollId,
+            connectedAt: result.session.connectedAt.toISOString(),
+            lastSeen: result.session.lastSeen.toISOString(),
+          },
+          conflictResolution: result.voteConflictInfo
+            ? {
+                previousVote: result.voteConflictInfo.previousVote,
+                newVote: result.voteConflictInfo.newVote,
+                conflictType: result.voteConflictInfo.conflictType,
+                resolved: result.voteConflictInfo.resolved,
+              }
+            : undefined,
         },
-        message: "Vote submitted successfully",
+        message,
       });
     }
   );
@@ -232,8 +322,11 @@ export class VoteController {
       ]);
 
       // Calculate percentages for each option
-      const pollOptions = poll.options as any[];
-      const optionsWithStats = pollOptions.map((option) => {
+      const pollOptions =
+        typeof poll.options === "string"
+          ? JSON.parse(poll.options)
+          : poll.options;
+      const optionsWithStats = pollOptions.map((option: any) => {
         const votes = voteCounts[option.id] || 0;
         const percentage = totalVotes > 0 ? (votes / totalVotes) * 100 : 0;
 

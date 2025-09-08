@@ -45,16 +45,25 @@ export class DatabaseService {
       data: {
         title: data.title,
         description: data.description,
-        options: data.options,
+        options: JSON.stringify(data.options),
         isActive: data.isActive ?? true,
       },
     });
   }
 
   async getPoll(id: string): Promise<Poll | null> {
-    return this.client.poll.findUnique({
+    const poll = await this.client.poll.findUnique({
       where: { id },
     });
+
+    if (poll) {
+      return {
+        ...poll,
+        options: JSON.parse(poll.options as string),
+      };
+    }
+
+    return null;
   }
 
   async updatePoll(
@@ -66,9 +75,19 @@ export class DatabaseService {
       isActive?: boolean;
     }
   ): Promise<Poll> {
+    const updateData: any = {
+      title: data.title,
+      description: data.description,
+      isActive: data.isActive,
+    };
+
+    if (data.options) {
+      updateData.options = JSON.stringify(data.options);
+    }
+
     return this.client.poll.update({
       where: { id },
-      data,
+      data: updateData,
     });
   }
 
@@ -79,12 +98,17 @@ export class DatabaseService {
   }
 
   async getAllPolls(): Promise<Poll[]> {
-    return this.client.poll.findMany({
+    const polls = await this.client.poll.findMany({
       orderBy: { createdAt: "desc" },
     });
+
+    return polls.map((poll) => ({
+      ...poll,
+      options: JSON.parse(poll.options as string),
+    }));
   }
 
-  // Vote operations
+  // Vote operations with enhanced conflict resolution
   async castVote(data: {
     pollId: string;
     sessionId: string;
@@ -106,6 +130,56 @@ export class DatabaseService {
         sessionId: data.sessionId,
         optionId: data.optionId,
       },
+    });
+  }
+
+  async castVoteWithConflictDetection(data: {
+    pollId: string;
+    sessionId: string;
+    optionId: string;
+  }): Promise<{
+    vote: Vote;
+    wasConflict: boolean;
+    previousVote?: Vote;
+  }> {
+    return this.transaction(async (tx) => {
+      // Check for existing vote
+      const existingVote = await tx.vote.findUnique({
+        where: {
+          pollId_sessionId: {
+            pollId: data.pollId,
+            sessionId: data.sessionId,
+          },
+        },
+      });
+
+      const wasConflict =
+        existingVote && existingVote.optionId !== data.optionId;
+
+      // Cast vote with upsert for atomic operation
+      const vote = await tx.vote.upsert({
+        where: {
+          pollId_sessionId: {
+            pollId: data.pollId,
+            sessionId: data.sessionId,
+          },
+        },
+        update: {
+          optionId: data.optionId,
+          votedAt: new Date(),
+        },
+        create: {
+          pollId: data.pollId,
+          sessionId: data.sessionId,
+          optionId: data.optionId,
+        },
+      });
+
+      return {
+        vote,
+        wasConflict: wasConflict || false,
+        previousVote: existingVote || undefined,
+      };
     });
   }
 
@@ -148,24 +222,69 @@ export class DatabaseService {
     });
   }
 
-  // Session operations
+  // Enhanced session operations with conflict resolution
   async createSession(data: {
     id: string;
     pollId: string;
-    connectedAt: Date;
-    lastSeen: Date;
+    connectedAt?: Date;
+    lastSeen?: Date;
   }): Promise<Session> {
+    const now = new Date();
     return this.client.session.upsert({
       where: { id: data.id },
       update: {
-        lastSeen: data.lastSeen,
+        lastSeen: data.lastSeen || now,
+        pollId: data.pollId, // Update poll association in case of conflict
       },
       create: {
         id: data.id,
         pollId: data.pollId,
-        connectedAt: data.connectedAt,
-        lastSeen: data.lastSeen,
+        connectedAt: data.connectedAt || now,
+        lastSeen: data.lastSeen || now,
       },
+    });
+  }
+
+  async createSessionWithConflictDetection(data: {
+    id: string;
+    pollId: string;
+    connectedAt?: Date;
+    lastSeen?: Date;
+  }): Promise<{
+    session: Session;
+    wasConflict: boolean;
+    previousPollId?: string;
+  }> {
+    return this.transaction(async (tx) => {
+      // Check for existing session
+      const existingSession = await tx.session.findUnique({
+        where: { id: data.id },
+      });
+
+      const wasConflict =
+        existingSession && existingSession.pollId !== data.pollId;
+      const previousPollId = existingSession?.pollId;
+
+      const now = new Date();
+      const session = await tx.session.upsert({
+        where: { id: data.id },
+        update: {
+          lastSeen: data.lastSeen || now,
+          pollId: data.pollId, // Update poll association
+        },
+        create: {
+          id: data.id,
+          pollId: data.pollId,
+          connectedAt: data.connectedAt || now,
+          lastSeen: data.lastSeen || now,
+        },
+      });
+
+      return {
+        session,
+        wasConflict: wasConflict || false,
+        previousPollId,
+      };
     });
   }
 
@@ -196,7 +315,11 @@ export class DatabaseService {
     ]);
 
     // Transform poll options to include vote counts and percentages
-    const optionsWithStats = (poll.options as any[]).map((option: any) => ({
+    const pollOptions =
+      typeof poll.options === "string"
+        ? JSON.parse(poll.options)
+        : poll.options;
+    const optionsWithStats = (pollOptions as any[]).map((option: any) => ({
       ...option,
       votes: voteCounts[option.id] || 0,
       percentage:
@@ -261,7 +384,103 @@ export class DatabaseService {
       },
     });
 
+    console.log(
+      `🧹 Cleaned up ${result.count} inactive sessions (older than ${timeoutMinutes} minutes)`
+    );
     return result.count;
+  }
+
+  async validateSession(
+    sessionId: string,
+    pollId?: string
+  ): Promise<{
+    isValid: boolean;
+    session?: Session;
+    conflicts?: {
+      pollMismatch: boolean;
+      expectedPollId?: string;
+      actualPollId?: string;
+    };
+  }> {
+    try {
+      const session = await this.client.session.findUnique({
+        where: { id: sessionId },
+      });
+
+      if (!session) {
+        return { isValid: false };
+      }
+
+      // Check if session is expired (older than 24 hours)
+      const sessionAge = Date.now() - session.lastSeen.getTime();
+      const maxAge = 24 * 60 * 60 * 1000; // 24 hours
+
+      if (sessionAge > maxAge) {
+        return {
+          isValid: false,
+          session,
+        };
+      }
+
+      // Check for poll conflicts if pollId is provided
+      let conflicts;
+      if (pollId && session.pollId !== pollId) {
+        conflicts = {
+          pollMismatch: true,
+          expectedPollId: pollId,
+          actualPollId: session.pollId,
+        };
+      }
+
+      return {
+        isValid: true,
+        session,
+        conflicts,
+      };
+    } catch (error) {
+      console.error("❌ Error validating session:", error);
+      return { isValid: false };
+    }
+  }
+
+  async getSessionWithVote(
+    sessionId: string,
+    pollId: string
+  ): Promise<{
+    session: Session | null;
+    vote: Vote | null;
+    hasConflicts: boolean;
+  }> {
+    try {
+      const [session, vote] = await Promise.all([
+        this.client.session.findUnique({
+          where: { id: sessionId },
+        }),
+        this.client.vote.findUnique({
+          where: {
+            pollId_sessionId: {
+              pollId,
+              sessionId,
+            },
+          },
+        }),
+      ]);
+
+      const hasConflicts = session ? session.pollId !== pollId : false;
+
+      return {
+        session,
+        vote,
+        hasConflicts,
+      };
+    } catch (error) {
+      console.error("❌ Error getting session with vote:", error);
+      return {
+        session: null,
+        vote: null,
+        hasConflicts: false,
+      };
+    }
   }
 
   // Utility operations

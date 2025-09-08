@@ -42,13 +42,7 @@ export interface VoteBroadcastData {
   timestamp: string;
 }
 
-export interface PollOption {
-  id: string;
-  text: string;
-  icon: string;
-  votes: number;
-  percentage: number;
-}
+import { PollOption } from "./poll.types";
 
 export interface VoteConflictResolution {
   previousVote?: {

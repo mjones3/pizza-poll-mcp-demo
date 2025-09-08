@@ -15,43 +15,33 @@ async function seedProduction() {
         id: "default-pizza-poll",
         title: "Choose Your Favorite Pizza",
         description: "Vote for your preferred pizza option",
-        options: [
+        options: JSON.stringify([
           {
             id: "margherita",
             text: "Margherita",
             icon: "🍕",
-            votes: 0,
-            percentage: 0,
           },
           {
             id: "pepperoni",
             text: "Pepperoni",
             icon: "🍕",
-            votes: 0,
-            percentage: 0,
           },
           {
             id: "hawaiian",
             text: "Hawaiian",
             icon: "🍍",
-            votes: 0,
-            percentage: 0,
           },
           {
             id: "meat-lovers",
             text: "Meat Lovers",
             icon: "🥓",
-            votes: 0,
-            percentage: 0,
           },
           {
             id: "veggie",
             text: "Veggie Supreme",
             icon: "🥬",
-            votes: 0,
-            percentage: 0,
           },
-        ],
+        ]),
         isActive: true,
       },
     });
@@ -66,22 +56,18 @@ async function seedProduction() {
         id: "system-health-check",
         title: "System Health Check",
         description: "Internal poll for system monitoring",
-        options: [
+        options: JSON.stringify([
           {
             id: "healthy",
             text: "System Healthy",
             icon: "✅",
-            votes: 0,
-            percentage: 0,
           },
           {
             id: "degraded",
             text: "System Degraded",
             icon: "⚠️",
-            votes: 0,
-            percentage: 0,
           },
-        ],
+        ]),
         isActive: false, // Not active by default
       },
     });

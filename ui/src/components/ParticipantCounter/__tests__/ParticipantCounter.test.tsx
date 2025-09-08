@@ -1,303 +1,129 @@
-import React from "react";
 import { render, screen } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { ParticipantCounter } from "../ParticipantCounter";
-
-// Mock the store hooks
-vi.mock("../../../stores/connectionStore", () => ({
-  useConnectionStore: vi.fn(),
-}));
-
-vi.mock("../../../stores/pollStore", () => ({
-  usePollStore: vi.fn(),
-}));
-
-vi.mock("../../../stores/votingStore", () => ({
-  useVotingStore: vi.fn(),
-}));
-
-// Import the mocked hooks
-import { useConnectionStore } from "../../../stores/connectionStore";
-import { usePollStore } from "../../../stores/pollStore";
-import { useVotingStore } from "../../../stores/votingStore";
-
-const mockUseConnectionStore = useConnectionStore as any;
-const mockUsePollStore = usePollStore as any;
-const mockUseVotingStore = useVotingStore as any;
+import type { ConnectionState } from "../../../services/websocketService";
 
 describe("ParticipantCounter", () => {
-  beforeEach(() => {
-    // Reset all mocks before each test
-    vi.clearAllMocks();
+  const defaultProps = {
+    participantCount: 5,
+    connectionState: "connected" as ConnectionState,
+  };
 
-    // Default mock implementations
-    mockUseConnectionStore.mockReturnValue({
-      participantCount: 5,
-      isConnected: true,
-    });
+  it("should render participant count", () => {
+    render(<ParticipantCounter {...defaultProps} />);
 
-    mockUsePollStore.mockReturnValue({
-      currentPoll: {
-        id: "poll-1",
-        title: "Pizza Poll",
-        options: [
-          { id: "option-1", text: "Pepperoni", votes: 3 },
-          { id: "option-2", text: "Margherita", votes: 2 },
-        ],
-        totalVotes: 5,
-      },
-      getTotalVotes: vi.fn(() => 5),
-    });
-
-    mockUseVotingStore.mockReturnValue({
-      isVoting: false,
-      hasPendingVotes: vi.fn(() => false),
-    });
+    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.getByText("participants online")).toBeInTheDocument();
   });
 
-  describe("Basic Rendering", () => {
-    it("renders participant count correctly", () => {
-      render(<ParticipantCounter />);
+  it("should show singular form for one participant", () => {
+    render(<ParticipantCounter {...defaultProps} participantCount={1} />);
 
-      expect(screen.getByText("Active Users")).toBeInTheDocument();
-      // Check for participant count in the participants section
-      const participantSection = screen
-        .getByLabelText("participants")
-        .closest(".text-center");
-      expect(participantSection).toHaveTextContent("5");
-    });
-
-    it("renders total votes when enabled", () => {
-      render(<ParticipantCounter showTotalVotes={true} />);
-
-      expect(screen.getByText("Total Votes")).toBeInTheDocument();
-    });
-
-    it("hides total votes when disabled", () => {
-      render(<ParticipantCounter showTotalVotes={false} />);
-
-      expect(screen.queryByText("Total Votes")).not.toBeInTheDocument();
-    });
-
-    it("renders engagement metrics when enabled", () => {
-      render(<ParticipantCounter showEngagementMetrics={true} />);
-
-      expect(screen.getByText("Participation Rate")).toBeInTheDocument();
-      expect(screen.getByText("Avg. Votes/User")).toBeInTheDocument();
-    });
-
-    it("hides engagement metrics when disabled", () => {
-      render(<ParticipantCounter showEngagementMetrics={false} />);
-
-      expect(screen.queryByText("Participation Rate")).not.toBeInTheDocument();
-      expect(screen.queryByText("Avg. Votes/User")).not.toBeInTheDocument();
-    });
+    expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText("participant online")).toBeInTheDocument();
   });
 
-  describe("Compact Mode", () => {
-    it("renders in compact mode", () => {
-      render(<ParticipantCounter compact={true} />);
+  it("should show connecting state", () => {
+    render(
+      <ParticipantCounter {...defaultProps} connectionState="connecting" />
+    );
 
-      // Should still show participant count but in a more compact format
-      const participantSection = screen
-        .getByLabelText("participants")
-        .closest(".text-sm");
-      expect(participantSection).toHaveTextContent("5");
-      // Should not show detailed labels in compact mode
-      expect(screen.queryByText("Active Users")).not.toBeInTheDocument();
-    });
-
-    it("shows activity indicator in compact mode when enabled", () => {
-      render(
-        <ParticipantCounter compact={true} showActivityIndicator={true} />
-      );
-
-      // Should have an activity indicator dot with title
-      const activityDot = screen.getByTitle("High Activity");
-      expect(activityDot).toHaveClass("rounded-full");
-    });
+    expect(screen.getByText("connecting...")).toBeInTheDocument();
+    expect(screen.getByText("⏳")).toBeInTheDocument();
   });
 
-  describe("Activity Levels", () => {
-    it("shows high activity indicator for high participation", () => {
-      // Mock high participation (100% - 5 votes from 5 participants)
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 5,
-        isConnected: true,
-      });
+  it("should show reconnecting state with animation", () => {
+    render(
+      <ParticipantCounter {...defaultProps} connectionState="reconnecting" />
+    );
 
-      render(<ParticipantCounter showActivityIndicator={true} />);
-
-      expect(screen.getByText("High Activity")).toBeInTheDocument();
-    });
-
-    it("shows low activity indicator for low participation", () => {
-      // Mock low participation (30% - 3 votes from 10 participants)
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 10,
-        isConnected: true,
-      });
-
-      mockUsePollStore.mockReturnValue({
-        currentPoll: {
-          id: "poll-1",
-          title: "Pizza Poll",
-          options: [{ id: "option-1", text: "Pepperoni", votes: 3 }],
-          totalVotes: 3,
-        },
-        getTotalVotes: vi.fn(() => 3),
-      });
-
-      render(<ParticipantCounter showActivityIndicator={true} />);
-
-      expect(screen.getByText("Some Activity")).toBeInTheDocument();
-    });
-
-    it("shows quiet indicator for no participation", () => {
-      // Mock no participation
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 5,
-        isConnected: true,
-      });
-
-      mockUsePollStore.mockReturnValue({
-        currentPoll: {
-          id: "poll-1",
-          title: "Pizza Poll",
-          options: [{ id: "option-1", text: "Pepperoni", votes: 0 }],
-          totalVotes: 0,
-        },
-        getTotalVotes: vi.fn(() => 0),
-      });
-
-      render(<ParticipantCounter showActivityIndicator={true} />);
-
-      expect(screen.getByText("Quiet")).toBeInTheDocument();
-    });
+    expect(screen.getByText("reconnecting...")).toBeInTheDocument();
+    expect(screen.getByText("🔄")).toBeInTheDocument();
   });
 
-  describe("Connection Status", () => {
-    it("shows offline indicator when disconnected", () => {
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 5,
-        isConnected: false,
-      });
+  it("should show disconnected state", () => {
+    render(
+      <ParticipantCounter {...defaultProps} connectionState="disconnected" />
+    );
 
-      render(<ParticipantCounter />);
-
-      expect(
-        screen.getByText("Offline - counts may be outdated")
-      ).toBeInTheDocument();
-    });
-
-    it("shows voting indicator when voting is in progress", () => {
-      mockUseVotingStore.mockReturnValue({
-        isVoting: true,
-        hasPendingVotes: vi.fn(() => false),
-      });
-
-      render(<ParticipantCounter />);
-
-      expect(screen.getByText("Voting in progress...")).toBeInTheDocument();
-    });
-
-    it("shows pending votes indicator when votes are pending", () => {
-      mockUseVotingStore.mockReturnValue({
-        isVoting: false,
-        hasPendingVotes: vi.fn(() => true),
-      });
-
-      render(<ParticipantCounter />);
-
-      expect(screen.getByText("Votes pending...")).toBeInTheDocument();
-    });
+    expect(screen.getByText("participants (offline)")).toBeInTheDocument();
   });
 
-  describe("Engagement Calculations", () => {
-    it("calculates participation rate correctly", () => {
-      // 5 votes from 5 participants = 100% participation
-      render(<ParticipantCounter showEngagementMetrics={true} />);
+  it("should show offline when disconnected with zero participants", () => {
+    render(
+      <ParticipantCounter
+        {...defaultProps}
+        participantCount={0}
+        connectionState="disconnected"
+      />
+    );
 
-      expect(screen.getByText("100%")).toBeInTheDocument();
-    });
-
-    it("calculates average votes per participant correctly", () => {
-      // 5 votes from 5 participants = 1.0 average
-      render(<ParticipantCounter showEngagementMetrics={true} />);
-
-      expect(screen.getByText("1.0")).toBeInTheDocument();
-    });
-
-    it("handles zero participants gracefully", () => {
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 0,
-        isConnected: true,
-      });
-
-      render(<ParticipantCounter />);
-
-      expect(screen.getByText("0")).toBeInTheDocument();
-      expect(screen.getByText("Active Users")).toBeInTheDocument();
-    });
+    expect(screen.getByText("0")).toBeInTheDocument();
+    expect(screen.getByText("offline")).toBeInTheDocument();
   });
 
-  describe("Number Formatting", () => {
-    it("formats large numbers correctly", () => {
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 1500,
-        isConnected: true,
-      });
+  it("should hide icon when showIcon is false", () => {
+    render(<ParticipantCounter {...defaultProps} showIcon={false} />);
 
-      render(<ParticipantCounter />);
-
-      expect(screen.getByText("1.5K")).toBeInTheDocument();
-    });
-
-    it("formats very large numbers correctly", () => {
-      mockUseConnectionStore.mockReturnValue({
-        participantCount: 1500000,
-        isConnected: true,
-      });
-
-      render(<ParticipantCounter />);
-
-      expect(screen.getByText("1.5M")).toBeInTheDocument();
-    });
+    expect(screen.queryByText("👥")).not.toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
   });
 
-  describe("Accessibility", () => {
-    it("has proper ARIA labels", () => {
-      render(<ParticipantCounter />);
+  it("should hide label when showLabel is false", () => {
+    render(<ParticipantCounter {...defaultProps} showLabel={false} />);
 
-      expect(screen.getByLabelText("participants")).toBeInTheDocument();
-      expect(screen.getByLabelText("votes")).toBeInTheDocument();
-    });
-
-    it("has proper semantic structure", () => {
-      render(<ParticipantCounter />);
-
-      expect(screen.getByText("Participation")).toBeInTheDocument();
-    });
+    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.queryByText("participants online")).not.toBeInTheDocument();
   });
 
-  describe("Custom Props", () => {
-    it("applies custom className", () => {
-      const { container } = render(
-        <ParticipantCounter className="custom-class" />
-      );
+  it("should apply small size classes", () => {
+    const { container } = render(
+      <ParticipantCounter {...defaultProps} size="sm" />
+    );
 
-      expect(container.firstChild).toHaveClass("custom-class");
-    });
+    const element = container.firstChild as HTMLElement;
+    expect(element).toHaveClass("text-sm", "px-2", "py-1");
+  });
 
-    it("handles pollId prop", () => {
-      render(<ParticipantCounter pollId="custom-poll-id" />);
+  it("should apply large size classes", () => {
+    const { container } = render(
+      <ParticipantCounter {...defaultProps} size="lg" />
+    );
 
-      // Component should render without errors
-      expect(screen.getByText("Participation")).toBeInTheDocument();
-      const participantSection = screen
-        .getByLabelText("participants")
-        .closest(".text-center");
-      expect(participantSection).toHaveTextContent("5");
-    });
+    const element = container.firstChild as HTMLElement;
+    expect(element).toHaveClass("text-lg", "px-4", "py-2");
+  });
+
+  it("should apply connected state styling", () => {
+    const { container } = render(<ParticipantCounter {...defaultProps} />);
+
+    const element = container.firstChild as HTMLElement;
+    expect(element).toHaveClass(
+      "bg-green-50",
+      "border-green-200",
+      "text-green-800"
+    );
+  });
+
+  it("should apply disconnected state styling", () => {
+    const { container } = render(
+      <ParticipantCounter {...defaultProps} connectionState="disconnected" />
+    );
+
+    const element = container.firstChild as HTMLElement;
+    expect(element).toHaveClass(
+      "bg-gray-50",
+      "border-gray-200",
+      "text-gray-600"
+    );
+  });
+
+  it("should apply custom className", () => {
+    const { container } = render(
+      <ParticipantCounter {...defaultProps} className="custom-class" />
+    );
+
+    const element = container.firstChild as HTMLElement;
+    expect(element).toHaveClass("custom-class");
   });
 });
